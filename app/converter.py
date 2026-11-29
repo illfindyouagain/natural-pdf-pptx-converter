@@ -136,10 +136,8 @@ def validate_pdf(pdf_bytes: bytes) -> bool:
         True if valid PDF, False otherwise
     """
     try:
-        doc = fitz.open(stream=pdf_bytes, filetype="pdf")
-        is_valid = len(doc) > 0
-        doc.close()
-        return is_valid
+        with fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
+            return not doc.needs_pass and len(doc) > 0
     except Exception as e:
         logger.error(f"PDF validation failed: {str(e)}")
         return False
