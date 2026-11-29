@@ -8,11 +8,16 @@ from PIL import Image
 from typing import List, Optional
 import io
 import logging
+import os
 
 from .models import TextBlock, DEFAULT_OCR_DPI
 from .utils import pixels_to_pdf_points, normalize_coordinates
 
 logger = logging.getLogger(__name__)
+
+OCR_TIMEOUT_SECONDS = int(os.getenv('OCR_TIMEOUT_SECONDS', '60'))
+if OCR_TIMEOUT_SECONDS <= 0:
+    raise ValueError('OCR_TIMEOUT_SECONDS must be a positive integer')
 
 
 def ocr_page_lines(page: fitz.Page, dpi: int = DEFAULT_OCR_DPI, 
@@ -46,7 +51,8 @@ def ocr_page_lines(page: fitz.Page, dpi: int = DEFAULT_OCR_DPI,
             image, 
             lang=langs,
             output_type=pytesseract.Output.DICT,
-            config='--psm 6'  # Uniform block of text
+            config='--psm 6',  # Uniform block of text
+            timeout=OCR_TIMEOUT_SECONDS
         )
         
         # Get page dimensions for coordinate conversion
@@ -81,15 +87,15 @@ def _group_words_into_lines(ocr_data: dict, dpi: int,
     Returns:
         List of text blocks grouped by lines
     """
-    lines = {}  # line_num -> {words: [], bbox: [min_x, min_y, max_x, max_y]}
+    lines = {}  # (page, block, paragraph, line) -> words and bounding box
     
     # Group words by line
     for i, text in enumerate(ocr_data['text']):
         # Skip empty text and low confidence words
-        if not text.strip() or ocr_data['conf'][i] < 30:
+        if not text.strip() or float(ocr_data['conf'][i]) < 30:
             continue
         
-        line_num = ocr_data['line_num'][i]
+        line_num = tuple(ocr_data[key][i] for key in ('page_num', 'block_num', 'par_num', 'line_num'))
         if line_num not in lines:
             lines[line_num] = {'words': [], 'bbox': [float('inf'), float('inf'), 0, 0]}
         
@@ -170,3 +176,12 @@ def get_tesseract_version() -> Optional[str]:
     except Exception as e:
         logger.error(f"Failed to get Tesseract version: {str(e)}")
         return None
+
+
+def get_available_ocr_languages() -> List[str]:
+    """Return installed Tesseract languages, or an empty list if unavailable."""
+    try:
+        return sorted(pytesseract.get_languages(config=''))
+    except Exception as exc:
+        logger.warning(f"Could not list OCR languages: {exc}")
+        return []

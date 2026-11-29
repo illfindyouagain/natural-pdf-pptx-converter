@@ -34,12 +34,16 @@ def create_pptx_from_blocks(text_blocks_by_page: List[List[Tuple[int, int, int, 
     try:
         # Create presentation with standard layout
         prs = Presentation()
+        scale_x = slide_config.width_emu / prs.slide_width
+        scale_y = slide_config.height_emu / prs.slide_height
+        prs.slide_width = slide_config.width_emu
+        prs.slide_height = slide_config.height_emu
         
         logger.info(f"Creating natural PowerPoint with {len(text_blocks_by_page)} slides")
         
         # Process each page into natural content
         for page_num, page_blocks in enumerate(text_blocks_by_page):
-            _create_natural_slide(prs, page_blocks, page_num + 1)
+            _create_natural_slide(prs, page_blocks, page_num + 1, scale_x, scale_y)
         
         # Save to bytes
         pptx_bytes = io.BytesIO()
@@ -56,7 +60,8 @@ def create_pptx_from_blocks(text_blocks_by_page: List[List[Tuple[int, int, int, 
 
 def _create_natural_slide(prs: Presentation, 
                          text_blocks: List[Tuple[int, int, int, int, str]], 
-                         page_number: int) -> None:
+                         page_number: int, scale_x: float = 1.0,
+                          scale_y: float = 1.0) -> None:
     """
     Create a natural PowerPoint slide from text blocks.
     
@@ -65,57 +70,47 @@ def _create_natural_slide(prs: Presentation,
         text_blocks: List of text blocks with coordinates
         page_number: Page number for logging
     """
-    # Use title and content layout for natural presentation
-    title_content_layout = prs.slide_layouts[1]  # Title and Content layout
-    slide = prs.slides.add_slide(title_content_layout)
-    
     if not text_blocks:
+        prs.slides.add_slide(prs.slide_layouts[6])
         logger.info(f"Created blank slide {page_number}")
         return
-    
-    # Extract and process text content naturally
+
     content_text = _extract_natural_content(text_blocks)
-    
     if not content_text.strip():
-        logger.info(f"No content found for slide {page_number}")
+        prs.slides.add_slide(prs.slide_layouts[6])
         return
-    
-    # Determine if there's a clear title
+
+    slide = prs.slides.add_slide(prs.slide_layouts[1])
+    # Resize inherited placeholders to match the actual presentation size.
+    for shape in slide.placeholders:
+        left, top, width, height = shape.left, shape.top, shape.width, shape.height
+        if all(value is not None for value in (left, top, width, height)):
+            shape.left = int(left * scale_x)
+            shape.top = int(top * scale_y)
+            shape.width = int(width * scale_x)
+            shape.height = int(height * scale_y)
+
     title, body_content = _extract_title_and_content(content_text)
-    
-    # Set title if we found one
-    if title and len(slide.shapes) > 0:
-        title_shape = slide.shapes.title
-        if title_shape:
-            title_shape.text = title
-    
-    # Add body content
-    if body_content.strip() and len(slide.shapes) > 1:
-        content_placeholder = None
-        for shape in slide.shapes:
-            if hasattr(shape, 'text_frame') and shape != slide.shapes.title:
-                content_placeholder = shape
-                break
-        
-        if content_placeholder:
+    title_shape = slide.shapes.title
+    if title and title_shape is not None:
+        title_shape.text = title
+        title_shape.text_frame.word_wrap = True
+        title_shape.text_frame.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
+        for paragraph in title_shape.text_frame.paragraphs:
+            paragraph.font.size = Pt(28)
+
+    # A title-only page must not repeat its title in the body placeholder.
+    if body_content.strip():
+        content_placeholder = next(
+            (shape for shape in slide.placeholders
+             if shape.placeholder_format.idx == 1 and shape.has_text_frame),
+            None
+        )
+        if content_placeholder is not None:
             _add_natural_content(content_placeholder, body_content)
         else:
-            # Fallback: create manual text box
             _add_manual_content_box(slide, body_content)
-    else:
-        # No title found, treat all as content
-        if len(slide.shapes) > 1:
-            content_placeholder = None
-            for shape in slide.shapes:
-                if hasattr(shape, 'text_frame') and shape != slide.shapes.title:
-                    content_placeholder = shape
-                    break
-            
-            if content_placeholder:
-                _add_natural_content(content_placeholder, content_text)
-            else:
-                _add_manual_content_box(slide, content_text)
-    
+
     logger.info(f"Created natural slide {page_number}")
 
 
@@ -286,6 +281,8 @@ def _add_natural_content(content_placeholder, content_text: str) -> None:
     """
     text_frame = content_placeholder.text_frame
     text_frame.clear()
+    text_frame.word_wrap = True
+    text_frame.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
     
     # Split content into paragraphs
     paragraphs = content_text.split('\n\n')
@@ -380,11 +377,10 @@ def create_empty_presentation(slide_count: int, slide_config: SlideConfig) -> by
     """
     try:
         prs = Presentation()
-        
-        # Add blank slides using title and content layout
-        title_content_layout = prs.slide_layouts[1]
+        prs.slide_width = slide_config.width_emu
+        prs.slide_height = slide_config.height_emu
         for i in range(slide_count):
-            prs.slides.add_slide(title_content_layout)
+            prs.slides.add_slide(prs.slide_layouts[6])
         
         # Save to bytes
         pptx_bytes = io.BytesIO()

@@ -2,6 +2,8 @@
 
 ## Overview
 
+> Historical design: the current generator prioritizes natural editable title-and-content slides in a fixed widescreen format rather than exact PDF positioning. See the README for current deployment and configuration. Authentication is intentionally omitted for local self-hosting. Upload size is checked after multipart parsing, and OCR has a per-page timeout; there is no overall conversion timeout or configured container resource limit.
+
 The PDF to PPTX converter is a containerized web service built with FastAPI that provides a REST endpoint for converting PDF documents to text-only PowerPoint presentations. The system uses a multi-stage text extraction approach: first attempting native text extraction with PyMuPDF, then falling back to Tesseract OCR for scanned documents. The service maintains 1:1 page-to-slide mapping while preserving text positioning and readability through coordinate scaling and text normalization.
 
 ## Architecture
