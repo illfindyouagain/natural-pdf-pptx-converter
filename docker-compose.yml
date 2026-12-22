@@ -4,9 +4,11 @@ services:
   pdf-converter:
     build: .
     ports:
-      - "8000:8000"
+      - "${BIND_HOST:-127.0.0.1}:${HOST_PORT:-8000}:8000"
     environment:
       - PYTHONPATH=/app
+      - MAX_UPLOAD_MB=${MAX_UPLOAD_MB:-50}
+      - OCR_TIMEOUT_SECONDS=${OCR_TIMEOUT_SECONDS:-60}
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/"]

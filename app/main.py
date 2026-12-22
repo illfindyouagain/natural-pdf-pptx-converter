@@ -2,15 +2,17 @@
 FastAPI web service for PDF to PPTX conversion.
 """
 
-from fastapi import FastAPI, File, UploadFile, HTTPException
+from fastapi import FastAPI, File, Form, Query, UploadFile, HTTPException
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse, HTMLResponse
 from fastapi.middleware.cors import CORSMiddleware
 import io
 import logging
+import os
 from typing import Optional
 
 from .converter import pdf_to_pptx, validate_pdf, get_pdf_info, estimate_processing_time
-from .ocr import test_tesseract_installation, get_tesseract_version
+from .ocr import test_tesseract_installation, get_tesseract_version, get_available_ocr_languages
 
 # Configure logging
 logging.basicConfig(
@@ -18,6 +20,11 @@ logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
+
+MAX_UPLOAD_MB = int(os.getenv('MAX_UPLOAD_MB', '50'))
+if MAX_UPLOAD_MB <= 0:
+    raise ValueError('MAX_UPLOAD_MB must be a positive integer')
+MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
 
 # Create FastAPI app
 app = FastAPI(
@@ -32,7 +39,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -94,7 +101,8 @@ async def root():
                 
                 <div class="form-group">
                     <label for="ocrLanguages">OCR Languages (for scanned PDFs):</label>
-                    <input type="text" id="ocrLanguages" name="ocr_languages" value="eng" placeholder="eng, fra, deu, etc.">
+                    <input type="text" id="ocrLanguages" name="ocr_languages" value="eng" placeholder="eng or eng+fra">
+                    <small>English is included by default; additional languages require installed Tesseract language packs. Combine codes with +.</small>
                 </div>
                 
                 <div class="form-group">
@@ -221,8 +229,10 @@ curl -X POST "http://localhost:8000/info" \\
 @app.post("/convert")
 async def convert_pdf_to_pptx(
     file: UploadFile = File(...),
-    ocr_languages: str = "eng",
-    dehyphenate: bool = True
+    ocr_languages: str = Query("eng"),
+    dehyphenate: bool = Query(True),
+    ocr_languages_form: Optional[str] = Form(None, alias="ocr_languages"),
+    dehyphenate_form: Optional[bool] = Form(None, alias="dehyphenate"),
 ):
     """
     Convert a PDF file to PPTX format.
@@ -238,6 +248,12 @@ async def convert_pdf_to_pptx(
     Raises:
         HTTPException: If file validation or conversion fails
     """
+    # Multipart fields override legacy query parameters.
+    if ocr_languages_form is not None:
+        ocr_languages = ocr_languages_form
+    if dehyphenate_form is not None:
+        dehyphenate = dehyphenate_form
+
     # Validate file type
     if not file.filename or not file.filename.lower().endswith('.pdf'):
         raise HTTPException(
@@ -248,7 +264,9 @@ async def convert_pdf_to_pptx(
     try:
         # Read file content
         logger.info(f"Processing upload: {file.filename}")
-        pdf_content = await file.read()
+        pdf_content = await file.read(MAX_UPLOAD_BYTES + 1)
+        if len(pdf_content) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail=f"PDF exceeds the {MAX_UPLOAD_MB} MiB upload limit")
         
         if len(pdf_content) == 0:
             raise HTTPException(
@@ -257,21 +275,28 @@ async def convert_pdf_to_pptx(
             )
         
         # Validate PDF
-        if not validate_pdf(pdf_content):
+        if not await run_in_threadpool(validate_pdf, pdf_content):
             raise HTTPException(
                 status_code=400,
-                detail="Invalid PDF file"
+                detail="Invalid PDF file or password-protected PDF"
             )
         
+        installed_languages = await run_in_threadpool(get_available_ocr_languages)
+        requested_languages = ocr_languages.split("+")
+        if not all(requested_languages) or (
+            installed_languages and not set(requested_languages).issubset(installed_languages)
+        ):
+            raise HTTPException(status_code=400, detail="Requested OCR language is not installed. Available: " + ", ".join(installed_languages))
+
         # Log processing info
-        pdf_info = get_pdf_info(pdf_content)
-        estimated_time = estimate_processing_time(pdf_content)
+        pdf_info = await run_in_threadpool(get_pdf_info, pdf_content)
+        estimated_time = await run_in_threadpool(estimate_processing_time, pdf_content)
         logger.info(f"Converting {pdf_info.get('page_count', 'unknown')} pages, "
                    f"estimated time: {estimated_time:.1f}s")
         
         # Convert PDF to PPTX
-        pptx_content = pdf_to_pptx(
-            pdf_content, 
+        pptx_content = await run_in_threadpool(
+            pdf_to_pptx, pdf_content, 
             ocr_langs=ocr_languages, 
             dehyphenate=dehyphenate
         )
@@ -281,7 +306,6 @@ async def convert_pdf_to_pptx(
         output_filename = f"{base_filename}.pptx"
         
         # Create streaming response
-        pptx_stream = io.BytesIO(pptx_content)
         
         logger.info(f"Conversion completed: {output_filename} ({len(pptx_content)} bytes)")
         
@@ -327,7 +351,9 @@ async def get_pdf_information(file: UploadFile = File(...)):
     
     try:
         # Read file content
-        pdf_content = await file.read()
+        pdf_content = await file.read(MAX_UPLOAD_BYTES + 1)
+        if len(pdf_content) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail=f"PDF exceeds the {MAX_UPLOAD_MB} MiB upload limit")
         
         if len(pdf_content) == 0:
             raise HTTPException(
@@ -336,17 +362,17 @@ async def get_pdf_information(file: UploadFile = File(...)):
             )
         
         # Validate PDF
-        if not validate_pdf(pdf_content):
+        if not await run_in_threadpool(validate_pdf, pdf_content):
             raise HTTPException(
                 status_code=400,
-                detail="Invalid PDF file"
+                detail="Invalid PDF file or password-protected PDF"
             )
         
         # Get PDF information
-        pdf_info = get_pdf_info(pdf_content)
+        pdf_info = await run_in_threadpool(get_pdf_info, pdf_content)
         
         # Add processing estimates
-        pdf_info['estimated_processing_time_seconds'] = estimate_processing_time(pdf_content)
+        pdf_info['estimated_processing_time_seconds'] = await run_in_threadpool(estimate_processing_time, pdf_content)
         pdf_info['file_size_bytes'] = len(pdf_content)
         pdf_info['filename'] = file.filename
         
@@ -377,6 +403,7 @@ async def health_check():
         "dependencies": {
             "tesseract_ocr": test_tesseract_installation(),
             "tesseract_version": get_tesseract_version(),
+            "ocr_languages": get_available_ocr_languages(),
         }
     }
     

@@ -2,6 +2,8 @@
 
 ## Introduction
 
+> Historical requirements: current output favors natural editable widescreen slides rather than exact PDF positioning or source aspect ratio. See the README for current behavior. This is an account-free, self-hosted utility.
+
 This feature implements a web service that converts PDF documents to text-only PowerPoint presentations (PPTX). The service extracts text from PDFs using native text extraction and OCR fallback for scanned documents, then creates slides with 1:1 page-to-slide mapping while preserving text positioning and readability. The service is containerized using Docker and provides a REST API endpoint for file upload and conversion.
 
 ## Requirements

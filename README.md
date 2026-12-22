@@ -27,11 +27,11 @@ cd natural-pdf-pptx-converter
 
 2. **Start the service:**
 ```bash
-docker-compose up -d
+docker compose up -d --build
 ```
 
 3. **Open your browser:**
-   Navigate to `http://localhost:8080`
+   Navigate to `http://localhost:8000`
 
 4. **Convert PDFs:**
    - Drag and drop a PDF file
@@ -41,7 +41,7 @@ docker-compose up -d
 
 - **Backend**: FastAPI (Python 3.12)
 - **PDF Processing**: PyMuPDF (fitz)
-- **OCR**: Tesseract 5.5.0
+- **OCR**: Tesseract OCR
 - **PowerPoint Generation**: python-pptx
 - **Containerization**: Docker & Docker Compose
 - **Web Interface**: HTML5 with JavaScript
@@ -49,8 +49,37 @@ docker-compose up -d
 ## 📋 API Endpoints
 
 - `GET /` - Web interface
-- `POST /convert/` - Convert PDF to PPTX
-- `GET /health` - Service health check
+- `POST /convert` - Convert PDF to PPTX
+- `GET /health` - Service health and installed OCR languages
+- `POST /info` - PDF metadata
+- `GET /docs` - Interactive API documentation
+
+## Self-hosting and configuration
+
+This converter is intentionally a local, account-free utility. PDFs are processed on your own machine; there is no hosted conversion API, registration, or external API key.
+
+Docker Compose binds to `127.0.0.1:8000` by default. For intentional LAN access, create a local `.env` file with `BIND_HOST=0.0.0.0` and restart with `docker compose up -d`. Set `HOST_PORT` to change the host port. Only expose the service on a trusted network; use your own authenticated HTTPS reverse proxy or VPN for remote access.
+
+Optional configuration in `.env`:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| BIND_HOST | 127.0.0.1 | Docker host bind address |
+| HOST_PORT | 8000 | Host HTTP port |
+| MAX_UPLOAD_MB | 50 | Maximum PDF size in MiB, checked when the handler reads the upload |
+| OCR_TIMEOUT_SECONDS | 60 | Timeout for each Tesseract OCR subprocess |
+
+The upload limit is not a network request-body limit. If serving untrusted clients, configure body-size and resource limits at your reverse proxy or container. OCR timeout is per page, not a total conversion deadline.
+
+English OCR is installed by default. Add other `tesseract-ocr-*` packages to the Dockerfile and rebuild, then select their codes (e.g. `eng+fra`). Check `/health` for installed languages. Password-protected PDFs must be unlocked locally before upload.
+
+Conversion settings can be provided as multipart fields:
+
+```bash
+curl -F "file=@test.pdf" -F "ocr_languages=eng" -F "dehyphenate=false" http://localhost:8000/convert -o output.pptx
+```
+
+Existing query parameters remain supported; multipart values take precedence.
 
 ## 🎯 Key Improvements
 
@@ -70,7 +99,7 @@ This converter focuses on creating **natural PowerPoint content** rather than pr
 pip install -r requirements.txt
 
 # Run locally
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
 ### Testing
@@ -79,7 +108,7 @@ uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 python -m pytest tests/
 
 # Test the API
-curl -X POST -F "file=@test.pdf" http://localhost:8080/convert/ -o output.pptx
+curl -X POST -F "file=@test.pdf" http://localhost:8000/convert -o output.pptx
 ```
 
 ## 📁 Project Structure
